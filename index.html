@@ -12,7 +12,7 @@
     <link rel="icon" href="./app-logo.png" type="image/png" />
     <link rel="apple-touch-icon" href="./app-logo.png" />
     <link rel="preload" href="./app-logo.png" as="image" />
-    <link rel="stylesheet" href="./styles.css?v=20261126-3" />
+    <link rel="stylesheet" href="./styles.css?v=20261202-1" />
     <script defer src="./config.js?v=20260621-20"></script>
   </head>
   <body>
@@ -417,7 +417,32 @@
           <div class="asset-view-tabs" aria-label="자산 구분">
             <button class="primary-button" id="assetSavingsTab" type="button" aria-pressed="true"><span>저축·청약</span><strong id="assetSavingsTabAmount">₩0</strong></button>
             <button class="ghost-button" id="assetInvestmentTab" type="button" aria-pressed="false"><span>투자</span><strong id="assetInvestmentTabAmount">₩0</strong></button>
+            <button class="ghost-button" id="assetLoanTab" type="button" aria-pressed="false"><span>대출</span><strong id="assetLoanTabAmount">₩0</strong></button>
           </div>
+          <section class="panel hidden" id="loanPanel" aria-labelledby="loanTitle">
+            <div class="panel-title"><h3 id="loanTitle">대출</h3></div>
+            <p class="settings-note">상환 원금은 생활비 잔액과 대출 잔액에서 차감돼요. 이자는 지출에 반영돼요.</p>
+            <details class="investment-entry-details" id="loanEntry">
+              <summary><strong>＋ 대출 등록</strong></summary>
+              <form class="investment-entry-form" id="loanForm">
+                <label><span>대출 이름</span><input name="label" maxlength="40" placeholder="예: 차량 대출" required /></label>
+                <label><span>빌린 원금 (원)</span><input name="principal" type="number" min="1" step="1" required /></label>
+                <label><span>상환 시작월 (YYYY-MM)</span><input name="startMonth" type="text" pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="2027-01" required /></label>
+                <div class="loan-form-actions"><button class="primary-button" type="submit">대출 저장</button><button class="ghost-button" type="reset">취소</button></div>
+              </form>
+            </details>
+            <details class="investment-entry-details hidden" id="loanPaymentEntry">
+              <summary><strong>납부 기록</strong></summary>
+              <form class="investment-entry-form" id="loanPaymentForm">
+                <div class="investment-form-heading"><strong id="loanPaymentTitle"></strong></div>
+                <label><span>납부일</span><input name="date" type="date" required /></label>
+                <label><span>납부 원금 (원)</span><input name="principal" type="number" min="0" step="1" value="0" required /></label>
+                <label><span>납부 이자 (원)</span><input name="interest" type="number" min="0" step="1" value="0" required /></label>
+                <div class="loan-form-actions"><button class="primary-button" type="submit">납부 저장</button><button class="ghost-button" type="reset">취소</button></div>
+              </form>
+            </details>
+            <div class="loan-list" id="loanList"></div>
+          </section>
           <section class="panel hidden" id="investmentPanel">
             <div class="panel-title investment-panel-title">
               <div><span class="eyebrow">매일 시세 반영</span><h3>내 주식 자산</h3></div>
@@ -921,7 +946,7 @@
         </div>
       </div>
     </dialog>
-    <script defer src="./app.js?v=20261126-3"></script>
-    <script defer src="./investments.js?v=20261031-2"></script>
+    <script defer src="./app.js?v=20261202-1"></script>
+    <script defer src="./investments.js?v=20261202-1"></script>
   </body>
 </html>

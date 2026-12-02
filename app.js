@@ -84,6 +84,7 @@ const sampleState = {
     recurringRules: [],
     recurringSkips: [],
     investmentPositions: [],
+    loans: [],
     investmentExchangeRate: null,
     allowanceLimits: DEFAULT_ALLOWANCE_LIMITS,
     cardTargets: DEFAULT_CARD_TARGETS,
@@ -1048,6 +1049,149 @@ function sum(rows) {
   return rows.reduce((total, row) => total + Number(row.amount || 0), 0);
 }
 
+function loanPrincipalPaid(rows) {
+  return rows.reduce((total, row) => total + (row.loanId ? Number(row.loanPrincipal || 0) : 0), 0);
+}
+
+function loanPayments(loanId) {
+  return state.expenses.filter((row) => row.loanId === loanId);
+}
+
+function renderLoans() {
+  const list = $("#loanList");
+  if (!list) return;
+  const openHistories = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.loanHistory));
+  let totalRemaining = 0;
+  list.innerHTML = (state.settings.loans || []).map((loan) => {
+    const payments = loanPayments(loan.id).sort((a, b) => b.date.localeCompare(a.date));
+    const remaining = Math.max(0, loan.principal - loanPrincipalPaid(payments));
+    const monthly = payments.filter((row) => inMonth(row, currentMonth()));
+    totalRemaining += remaining;
+    return `
+      <article class="loan-card">
+        <h4>${escapeHtml(loan.label)}</h4>
+        <p>남은 원금 <strong>${won.format(remaining)}</strong></p>
+        <p class="loan-meta">빌린 원금 ${won.format(loan.principal)} · 상환 시작 ${monthLabel(loan.startMonth)}</p>
+        <p>${monthLabel(currentMonth())} 납부 <strong>${won.format(loanPrincipalPaid(monthly) + sum(monthly))}</strong></p>
+        <div class="row-actions">
+          <button class="primary-button" data-loan-action="pay" data-loan-id="${escapeHtml(loan.id)}" type="button">납부 기록</button>
+          <button class="ghost-button" data-loan-action="edit" data-loan-id="${escapeHtml(loan.id)}" type="button">대출 수정</button>
+          ${payments.length ? "" : `<button class="ghost-button" data-loan-action="delete" data-loan-id="${escapeHtml(loan.id)}" type="button">삭제</button>`}
+        </div>
+        ${payments.length ? `<details data-loan-history="${escapeHtml(loan.id)}"${openHistories.has(loan.id) ? " open" : ""}><summary>상환 내역 ${payments.length}건</summary>
+          ${payments.map((row) => `
+            <div class="loan-payment-row">
+              <strong>${escapeHtml(row.date)} · ${won.format(row.loanPrincipal + row.amount)}</strong>
+              <span class="loan-meta">원금 ${won.format(row.loanPrincipal)} · 이자 ${won.format(row.amount)}</span>
+              <div class="row-actions">
+                <button class="edit-button" data-loan-action="edit-payment" data-loan-id="${escapeHtml(loan.id)}" data-payment-id="${escapeHtml(row.id)}" type="button">수정</button>
+                <button class="delete-button" data-loan-action="delete-payment" data-loan-id="${escapeHtml(loan.id)}" data-payment-id="${escapeHtml(row.id)}" type="button">삭제</button>
+              </div>
+            </div>`).join("")}
+        </details>` : ""}
+      </article>`;
+  }).join("") || '<p class="settings-note">등록된 대출이 없어요.</p>';
+  $("#assetLoanTabAmount").textContent = won.format(totalRemaining);
+}
+
+function saveLoan(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = new FormData(form);
+  const label = String(values.get("label")).trim();
+  const principal = Number(values.get("principal"));
+  const startMonth = String(values.get("startMonth")).trim();
+  const loans = state.settings.loans || [];
+  const existing = loans.find((loan) => loan.id === form.dataset.loanId);
+  if (form.dataset.loanId && !existing) return alert("수정할 대출을 찾을 수 없어요.");
+  if (!label || !Number.isSafeInteger(principal) || principal <= 0 || !/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth)) {
+    return alert("대출 이름, 원금, 상환 시작월을 확인해 주세요.");
+  }
+  if (existing && principal < loanPrincipalPaid(loanPayments(existing.id))) {
+    return alert("빌린 원금은 이미 갚은 원금보다 작을 수 없어요.");
+  }
+  const loan = { id: existing?.id || newId("loan"), label, principal, startMonth };
+  state.settings.loans = existing ? loans.map((item) => item.id === loan.id ? loan : item) : [...loans, loan];
+  loanPayments(loan.id).forEach((row) => { row.memo = `${label} 이자`; });
+  form.reset();
+  saveState();
+  renderAll();
+}
+
+function saveLoanPayment(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const loan = (state.settings.loans || []).find((item) => item.id === form.dataset.loanId);
+  if (!loan) return alert("대출을 찾을 수 없어요.");
+  const payments = loanPayments(loan.id);
+  const existing = payments.find((row) => row.id === form.dataset.paymentId);
+  if (form.dataset.paymentId && !existing) return alert("수정할 상환 기록을 찾을 수 없어요.");
+  const values = new FormData(form);
+  const date = String(values.get("date"));
+  const principal = Number(values.get("principal"));
+  const interest = Number(values.get("interest"));
+  if (!date || date > todayKey() || !Number.isSafeInteger(principal) || !Number.isSafeInteger(interest)
+    || principal < 0 || interest < 0 || principal + interest <= 0) {
+    return alert("실제로 납부한 날짜와 금액을 입력해 주세요.");
+  }
+  const alreadyPaid = loanPrincipalPaid(payments.filter((row) => row.id !== existing?.id));
+  if (principal > loan.principal - alreadyPaid) return alert("납부 원금이 남은 원금보다 커요.");
+  const row = {
+    id: existing?.id || newId("loan-payment"), loanId: loan.id, loanPrincipal: principal, date,
+    amount: interest, memo: `${loan.label} 이자`, category: "기타", method: "계좌이체", payment: "원", source: "공용",
+  };
+  state.expenses = existing ? state.expenses.map((item) => item.id === row.id ? row : item) : [...state.expenses, row];
+  form.reset();
+  saveState();
+  renderAll();
+}
+
+function handleLoanAction(event) {
+  const button = closestTarget(event, "[data-loan-action]");
+  if (!button) return;
+  const { loanId, loanAction, paymentId } = button.dataset;
+  const loan = (state.settings.loans || []).find((item) => item.id === loanId);
+  if (!loan) return;
+  if (loanAction === "edit") {
+    const form = $("#loanForm");
+    form.reset();
+    form.dataset.loanId = loan.id;
+    for (const field of ["label", "principal", "startMonth"]) form.elements.namedItem(field).value = loan[field];
+    $("#loanEntry").open = true;
+    $("#loanEntry").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const payments = loanPayments(loan.id);
+  const payment = payments.find((row) => row.id === paymentId);
+  if (loanAction === "pay" || (loanAction === "edit-payment" && payment)) {
+    const form = $("#loanPaymentForm");
+    form.reset();
+    form.dataset.loanId = loan.id;
+    if (payment) form.dataset.paymentId = payment.id;
+    const date = form.elements.namedItem("date");
+    date.max = todayKey();
+    date.value = payment?.date || todayKey();
+    form.elements.namedItem("principal").value = payment?.loanPrincipal ?? 0;
+    form.elements.namedItem("interest").value = payment?.amount ?? 0;
+    $("#loanPaymentTitle").textContent = loan.label;
+    $("#loanPaymentEntry").classList.remove("hidden");
+    $("#loanPaymentEntry").open = true;
+    $("#loanPaymentEntry").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (loanAction === "delete" && !payments.length && confirm("이 대출 등록을 삭제할까요?")) {
+    state.settings.loans = state.settings.loans.filter((item) => item.id !== loan.id);
+  } else if (loanAction === "delete-payment" && payment && confirm("이 상환 기록을 삭제할까요?")) {
+    state.expenses = state.expenses.filter((row) => row.id !== payment.id);
+  } else {
+    return;
+  }
+  $("#loanForm").reset();
+  $("#loanPaymentForm").reset();
+  saveState();
+  renderAll();
+}
+
 function isCancellationExpense(row) {
   return Boolean(row.cancelled || row.category === CANCELLATION_CATEGORY);
 }
@@ -1315,8 +1459,10 @@ function monthlyData(month = currentMonth()) {
   // Withdrawals already create income entries and must not be counted twice.
   const savingsDeposits = (state.savings || []).filter((row) => Number(row.amount) > 0 && row.date >= "2026-10-01");
   const savingsDepositTotal = sum(savingsDeposits.filter((row) => inMonth(row, month)));
+  const loanPrincipalTotal = loanPrincipalPaid(expenses);
   const carryover = sum(state.incomes.filter((row) => beforeMonth(row, month)))
     - expenseSum(state.expenses.filter((row) => beforeMonth(row, month) && !isProxyExpense(row)))
+    - loanPrincipalPaid(state.expenses.filter((row) => beforeMonth(row, month)))
     - sum(savingsDeposits.filter((row) => beforeMonth(row, month)));
   const expenseTotal = expenseSum(householdExpenses);
   const incomeTotal = sum(incomes);
@@ -1338,7 +1484,8 @@ function monthlyData(month = currentMonth()) {
     savingsTotal,
     savingsDepositTotal,
     savingsBalance,
-    balance: carryover + incomeTotal - expenseTotal - savingsDepositTotal,
+    loanPrincipalTotal,
+    balance: carryover + incomeTotal - expenseTotal - savingsDepositTotal - loanPrincipalTotal,
     groupTotals,
     categoryTotals,
     sourceTotals,
@@ -1410,7 +1557,7 @@ function renderMonthlyCloseCard(data = monthlyData()) {
 
 function monthlyCloseReportHtml(report) {
   const { data, previous, settlement, cardTargets, topCategories } = report;
-  const monthFlow = data.incomeTotal - data.expenseTotal - data.savingsDepositTotal;
+  const monthFlow = data.incomeTotal - data.expenseTotal - data.savingsDepositTotal - data.loanPrincipalTotal;
   const sourceRows = [
     ["공용", data.sourceTotals["공용"] || 0],
     ["원 용돈", data.sourceTotals["원 용돈"] || 0],
@@ -1778,6 +1925,7 @@ function renderExpenseInstallmentField() {
 function monthlySettlement(month = currentMonth()) {
   const salaries = state.incomes.filter((row) => inMonth(row, month) && row.type === "급여(원)");
   const ownPayments = state.expenses.filter((row) => inMonth(row, month)
+    && !row.loanId
     && (row.method === "카드(원)" || (row.method === "계좌이체" && row.payment === "원")));
   const plannedExpenses = ownPayments.filter(isUnconfirmedRecurringExpense);
   const proxyExpenses = ownPayments.filter((row) => !isUnconfirmedRecurringExpense(row) && isProxyExpense(row));
@@ -1913,7 +2061,7 @@ function renderDashboardDrilldown(data = monthlyData(), targetEntries = cardTarg
     panel.innerHTML = "";
     return;
   }
-  const monthFlow = data.incomeTotal - data.expenseTotal - data.savingsDepositTotal;
+  const monthFlow = data.incomeTotal - data.expenseTotal - data.savingsDepositTotal - data.loanPrincipalTotal;
   panel.innerHTML = `
     <div class="drilldown-card drilldown-flow-card">
       <div>
@@ -2179,7 +2327,7 @@ function renderExpenseRow(row) {
     <tr class="${isCancellationExpense(row) ? "cancellation-row" : ""}">
       <td>${row.date}</td>
       <td>${escapeHtml(row.category)}</td>
-      <td class="amount">${formatExpenseAmount(row)}${installment ? `<small class="expense-installment-badge">${installmentLabel(installment)}${installmentUsage}</small>` : ""}</td>
+      <td class="amount">${formatExpenseAmount(row)}${row.loanId ? '<small class="expense-installment-badge">이자 지출</small>' : ""}${installment ? `<small class="expense-installment-badge">${installmentLabel(installment)}${installmentUsage}</small>` : ""}</td>
       <td>${escapeHtml(row.method)}</td>
       <td class="payment-cell">
         <span class="soft-badge payment-badge" style="background:${paymentColor(row)}">${escapeHtml(row.payment)}</span>
@@ -2188,10 +2336,10 @@ function renderExpenseRow(row) {
       <td class="source-cell">${sourceBadge}</td>
       <td class="expense-memo">${escapeHtml(row.memo)}</td>
       <td>
-        <div class="row-actions">
+        ${row.loanId ? '<button class="text-button" data-open-loans type="button">대출에서 관리</button>' : `<div class="row-actions">
           <button class="edit-button" data-edit-expense="${row.id}" type="button">수정</button>
           <button class="delete-button" data-delete-expense="${row.id}" type="button">삭제</button>
-        </div>
+        </div>`}
       </td>
     </tr>
   `;
@@ -3003,6 +3151,7 @@ function renderAll() {
   renderAnalysis();
   renderBudget();
   renderSettings();
+  renderLoans();
   if (typeof renderManualInvestments === "function") renderManualInvestments();
 }
 
@@ -3201,12 +3350,14 @@ function addExpense() {
 }
 
 function clearMonthlyExpenses() {
-  const monthlyRows = state.expenses.filter((row) => inMonth(row, currentMonth()));
+  const entries = state.expenses.filter((row) => inMonth(row, currentMonth()));
+  const monthlyRows = entries.filter((row) => !row.loanId);
   const installmentIds = new Set(monthlyRows.flatMap((row) => row.installment ? [row.installment.id] : []));
   const message = installmentIds.size
     ? "현재 조회월의 지출과 연결된 다른 달의 할부 회차도 모두 삭제할까요?"
     : "현재 조회월의 지출 내역을 모두 삭제할까요?";
-  if (!confirm(message)) return;
+  const note = entries.some((row) => row.loanId) ? "\n대출 상환 내역은 자산 → 대출에서 관리할 수 있어요." : "";
+  if (!confirm(message + note)) return;
   const monthlyIds = new Set(monthlyRows.map((row) => row.id));
   monthlyRows.forEach(skipRecurringRow);
   state.expenses = state.expenses.filter((row) => !monthlyIds.has(row.id) && !installmentIds.has(row.installment?.id));
@@ -4521,6 +4672,24 @@ on("#expenseCard", "change", () => {
 });
 
 try {
+  on("#loanForm", "submit", saveLoan);
+  on("#loanPaymentForm", "submit", saveLoanPayment);
+  on("#loanList", "click", handleLoanAction);
+  on("#loanForm", "reset", (event) => {
+    delete event.currentTarget.dataset.loanId;
+    $("#loanEntry").open = false;
+  });
+  on("#loanPaymentForm", "reset", (event) => {
+    delete event.currentTarget.dataset.loanId;
+    delete event.currentTarget.dataset.paymentId;
+    $("#loanPaymentEntry").open = false;
+    $("#loanPaymentEntry").classList.add("hidden");
+  });
+  on("#expensesView", "click", (event) => {
+    if (!closestTarget(event, "[data-open-loans]")) return;
+    activateView("savings");
+    $("#assetLoanTab").click();
+  });
   boot();
   registerServiceWorker();
 } catch (error) {

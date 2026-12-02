@@ -122,3 +122,22 @@ ctx.confirm = message => {
 ctx.clearMonthlyExpenses();
 assert.equal(ctx.state.expenses.length, 0);
 console.log('Passed: installment rounding, dates, monthly settlement, series editing and deletion.');
+
+vm.runInContext(['loanPrincipalPaid', 'loanPayments', 'beforeMonth', 'byKey', 'monthlyData'].map(extract).join('\n'), ctx);
+Object.assign(ctx, { SAVINGS_TYPES: [], paymentGroup: row => row.method });
+ctx.state = {
+  settings: { loans: [{ id: 'car', principal: 30000000 }], recurringSkips: [] },
+  expenses: [{ id: 'payment', loanId: 'car', loanPrincipal: 500000, amount: 100000,
+    date: '2026-10-26', category: '기타', method: '계좌이체', payment: '원', source: '공용' }],
+  incomes: [{ type: '급여(원)', amount: 2000000, date: '2026-10-25' }],
+  savings: [],
+};
+assert.equal(ctx.state.settings.loans[0].principal - ctx.loanPrincipalPaid(ctx.loanPayments('car')), 29500000);
+assert.equal(ctx.monthlyData('2026-10').expenseTotal, 100000);
+assert.equal(ctx.monthlyData('2026-10').balance, 1400000);
+assert.equal(ctx.monthlyData('2026-11').carryover, 1400000);
+assert.equal(ctx.monthlySettlement('2026-10').toSend, 2000000);
+ctx.confirm = () => true;
+ctx.clearMonthlyExpenses();
+assert.equal(ctx.state.expenses.length, 1);
+console.log('Passed: loan principal, interest, cash balance, settlement and bulk-delete protection.');

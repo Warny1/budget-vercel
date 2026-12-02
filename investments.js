@@ -421,21 +421,25 @@ function renderTossSnapshot(snapshot) {
   const investments = document.querySelector("#investmentPanel");
   const savingTab = document.querySelector("#assetSavingsTab");
   const investingTab = document.querySelector("#assetInvestmentTab");
-  function show(investing) {
-    savings.classList.toggle("hidden", investing);
-    investments.classList.toggle("hidden", !investing);
-    savingTab.setAttribute("aria-pressed", String(!investing));
-    investingTab.setAttribute("aria-pressed", String(investing));
-    savingTab.className = investing ? "ghost-button" : "primary-button";
-    investingTab.className = investing ? "primary-button" : "ghost-button";
-    if (investing) {
+  const views = [
+    [savingTab, savings],
+    [investingTab, investments],
+    [document.querySelector("#assetLoanTab"), document.querySelector("#loanPanel")],
+  ];
+  function show(activeTab) {
+    views.forEach(([tab, panel]) => {
+      const selected = tab === activeTab;
+      panel.classList.toggle("hidden", !selected);
+      tab.setAttribute("aria-pressed", String(selected));
+      tab.className = selected ? "primary-button" : "ghost-button";
+    });
+    if (activeTab === investingTab) {
       resetTossForSession();
       renderManualInvestments();
       refreshStockQuotes(false);
     }
   }
-  savingTab.addEventListener("click", () => show(false));
-  investingTab.addEventListener("click", () => show(true));
+  views.forEach(([tab]) => tab.addEventListener("click", () => show(tab)));
   document.querySelector("#investmentEntryForm").addEventListener("submit", saveInvestmentPosition);
   document.querySelector("#cancelInvestmentEdit").addEventListener("click", resetInvestmentForm);
   document.querySelector("#newInvestmentExchange").addEventListener("change", renderManualInvestments);
